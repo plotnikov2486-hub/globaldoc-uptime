@@ -1,0 +1,41 @@
+name: GlobalDoc uptime
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: globaldoc-uptime
+  cancel-in-progress: false
+jobs:
+  public-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public sign-in and service response
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import http.client, json, os, time
+          host = 'globaldoc.drplotnikov.ru'
+          def check(path, validate):
+              conn = http.client.HTTPSConnection(host, timeout=9)
+              try:
+                  conn.request('GET', path, headers={'User-Agent':'GlobalDoc-Uptime/1', 'Cache-Control':'no-cache'})
+                  r = conn.getresponse()
+                  if r.status != 200: return 'HTTP ' + str(r.status)
+                  return 'OK' if validate(r.read(131072)) else 'Unexpected content'
+              except Exception as e:
+                  return type(e).__name__
+              finally:
+                  conn.close()
+          for attempt in range(3):
+              page = check('/subscription/', lambda b: b'GlobalDoc' in b and b'<html' in b.lower())
+              service = check('/account-api/state', lambda b: json.loads(b) is None)
+              summary = 'Sign-in ' + page + ' | Service ' + service
+              print(summary, flush=True)
+              if page == service == 'OK': break
+              if attempt < 2: time.sleep(8)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f: print(summary, file=f)
+          if page != 'OK' or service != 'OK': raise SystemExit(1)
+          PY
